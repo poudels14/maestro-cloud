@@ -27,6 +27,8 @@ provision:
       set -eux
       apt-get update
       apt-get install -y build-essential pkg-config protobuf-compiler cmake wireguard-tools nftables
+      echo '/var/lib/maestro/keys/wireguard.key r,' > /etc/apparmor.d/local/wg
+      apparmor_parser -r /etc/apparmor.d/wg
       mkdir -p /etc/systemd/system
       cat > /etc/systemd/system/maestro-system.slice <<'SLICE'
       [Slice]
