@@ -81,7 +81,13 @@ impl AgentHub {
         let session = {
             let mut state = self.lock();
             if state.links.is_empty() {
-                state.serving_since = Some(Instant::now());
+                let now = Instant::now();
+                state.serving_since = Some(now);
+                state
+                    .replicas
+                    .values_mut()
+                    .filter(|replicas| replicas.disconnected_at.is_none())
+                    .for_each(|replicas| replicas.disconnected_at = Some(now));
             }
             state.next_session += 1;
             let session = state.next_session;
@@ -588,6 +594,30 @@ mod tests {
         let _own = leader.register(NodeId(3));
         leader.mirror(Vec::new());
         assert!(leader.replica(&ReplicaId::from("api-0")).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expires_nodes_that_never_reattach_to_a_new_leader() {
+        let old_leader = AgentHub::new(Duration::from_secs(30));
+        let _first = old_leader.register(NodeId(1));
+        let _second = old_leader.register(NodeId(2));
+        old_leader.record_replicas(NodeId(1), vec![status("api-0", ReplicaPhase::Healthy)]);
+        old_leader.record_replicas(NodeId(2), vec![status("api-1", ReplicaPhase::Healthy)]);
+
+        let new_leader = AgentHub::new(Duration::from_secs(30));
+        tokio::time::advance(Duration::from_secs(60)).await;
+        new_leader.mirror(old_leader.snapshot());
+        let _reattached = new_leader.register(NodeId(1));
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert!(new_leader.node_available(NodeId(2)));
+
+        tokio::time::advance(Duration::from_secs(25)).await;
+        assert!(new_leader.node_available(NodeId(1)));
+        assert!(!new_leader.node_available(NodeId(2)));
+        assert_eq!(
+            new_leader.replica(&ReplicaId::from("api-1")).unwrap().phase,
+            ReplicaPhase::Failed
+        );
     }
 
     #[tokio::test]

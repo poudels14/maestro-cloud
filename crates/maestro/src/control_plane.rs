@@ -55,6 +55,8 @@ use crate::slack::{self, SlackState};
 use crate::uploads::{self, UploadState, upload_service};
 
 const NODE_EXPIRY: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 const MIRROR_INTERVAL: Duration = Duration::from_secs(2);
 const DEPLOYER_INTERVAL: Duration = Duration::from_secs(1);
 const WATCH_INTERVAL: Duration = Duration::from_secs(30);
@@ -149,6 +151,9 @@ pub async fn spawn(
         settings.config.join_secret()?,
     )?);
     let grpc = tonic::transport::Server::builder()
+        .http2_keepalive_interval(Some(KEEPALIVE_INTERVAL))
+        .http2_keepalive_timeout(Some(KEEPALIVE_TIMEOUT))
+        .tcp_keepalive(Some(KEEPALIVE_INTERVAL))
         .tls_config(settings.credentials.server_tls())?
         .add_service(consensus.raft_service())
         .add_service(ClusterServer::new(ClusterService::new(

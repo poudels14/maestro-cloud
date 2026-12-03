@@ -16,6 +16,9 @@ use crate::join::JoinAuthority;
 
 const OUTBOUND_BUFFER: usize = 64;
 const LEADERSHIP_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+/// Agents report every 5 seconds; a stream silent for three reports belongs to a node that
+/// vanished without closing it, such as a stopped instance or a network partition.
+const AGENT_SILENCE: std::time::Duration = std::time::Duration::from_secs(15);
 
 type EnvelopeStream = Pin<Box<dyn Stream<Item = Result<Envelope, Status>> + Send>>;
 
@@ -140,10 +143,13 @@ async fn serve_agent(
                 }
             });
             let mut leadership = tokio::time::interval(LEADERSHIP_CHECK);
+            let silence = tokio::time::sleep(AGENT_SILENCE);
+            tokio::pin!(silence);
             loop {
                 tokio::select! {
                     message = inbound.message() => match message {
                         Ok(Some(envelope)) => {
+                            silence.as_mut().reset(tokio::time::Instant::now() + AGENT_SILENCE);
                             if let Ok(AgentMessage::Replicas { statuses, telemetry_failing, system_ips }) = decode(&envelope) {
                                 hub.record_telemetry(node_id, telemetry_failing);
                                 hub.record_system_ips(node_id, system_ips);
@@ -162,6 +168,10 @@ async fn serve_agent(
                         }
                         _ => break,
                     },
+                    _ = &mut silence => {
+                        tracing::warn!(%node_id, "agent went silent; treating its node as disconnected");
+                        break;
+                    }
                     _ = leadership.tick() => {
                         if !consensus.is_leader() {
                             let leader = consensus.current_leader().map(|(_, address)| address);
