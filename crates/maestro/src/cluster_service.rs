@@ -166,7 +166,14 @@ async fn serve_agent(
                                 hub.record_replicas(node_id, own);
                             }
                         }
-                        _ => break,
+                        Ok(None) => {
+                            tracing::info!(%node_id, "agent control stream ended; treating its node as disconnected");
+                            break;
+                        }
+                        Err(status) => {
+                            tracing::warn!(%node_id, %status, "agent control stream failed; treating its node as disconnected");
+                            break;
+                        }
                     },
                     _ = &mut silence => {
                         tracing::warn!(%node_id, "agent went silent; treating its node as disconnected");
