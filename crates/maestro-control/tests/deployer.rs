@@ -548,6 +548,73 @@ async fn reschedules_replicas_from_lost_nodes() {
 }
 
 #[tokio::test]
+async fn workers_wait_for_a_lost_node_before_they_are_rescheduled() {
+    let harness = harness(vec![node(1, 8, 32), node(2, 8, 32)]);
+    queue(&harness, "d1", 2).await;
+    harness.deployer.tick().await.unwrap();
+    harness.observed.set("d1-0", ReplicaPhase::Healthy);
+    harness.observed.set("d1-1", ReplicaPhase::Healthy);
+    harness.deployer.tick().await.unwrap();
+    assert_eq!(status(&harness, "d1"), DeploymentStatus::Ready);
+
+    harness
+        .observed
+        .lose_node_for(NodeId(2), Duration::from_secs(9 * 60));
+    harness.deployer.tick().await.unwrap();
+    assert_eq!(
+        harness.writer.state().assignments(NodeId(2)).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        harness.writer.state().assignments(NodeId(1)).unwrap().len(),
+        1
+    );
+
+    harness
+        .observed
+        .lose_node_for(NodeId(2), Duration::from_secs(10 * 60));
+    harness.deployer.tick().await.unwrap();
+    assert!(
+        harness
+            .writer
+            .state()
+            .assignments(NodeId(2))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        harness.writer.state().assignments(NodeId(1)).unwrap().len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn services_with_ports_leave_a_lost_node_right_away() {
+    let harness = harness(vec![node(1, 8, 32), node(2, 8, 32)]);
+    let mut spec = image_service(2);
+    spec.deploy.expose_ports = vec![8080];
+    queue_spec(&harness, "d1", spec).await;
+    harness.deployer.tick().await.unwrap();
+    harness.observed.set("d1-0", ReplicaPhase::Healthy);
+    harness.observed.set("d1-1", ReplicaPhase::Healthy);
+    harness.deployer.tick().await.unwrap();
+    assert_eq!(status(&harness, "d1"), DeploymentStatus::Ready);
+
+    harness
+        .observed
+        .lose_node_for(NodeId(2), Duration::from_secs(30));
+    harness.deployer.tick().await.unwrap();
+    assert!(
+        harness
+            .writer
+            .state()
+            .assignments(NodeId(2))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn deploying_counts_actual_assignments_after_rescheduling() {
     let harness = harness(vec![node(1, 8, 32), node(2, 8, 32)]);
     queue(&harness, "d1", 2).await;

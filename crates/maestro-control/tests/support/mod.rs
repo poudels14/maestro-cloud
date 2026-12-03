@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use maestro_control::{BuiltImage, ImageBuilder, ObservedReplicas, StoreWriter};
 use maestro_core::{
@@ -21,7 +22,7 @@ pub struct LocalWriter {
 #[derive(Default)]
 pub struct FakeObserved {
     phases: Mutex<HashMap<ReplicaId, ReplicaPhase>>,
-    lost_nodes: Mutex<Vec<NodeId>>,
+    lost_nodes: Mutex<HashMap<NodeId, Duration>>,
     failing_nodes: Mutex<Vec<NodeId>>,
     drained: Mutex<Vec<ReplicaId>>,
 }
@@ -56,7 +57,11 @@ impl StoreWriter for LocalWriter {
 
 impl FakeObserved {
     pub fn lose_node(&self, node_id: NodeId) {
-        self.lost_nodes.lock().unwrap().push(node_id);
+        self.lose_node_for(node_id, Duration::MAX);
+    }
+
+    pub fn lose_node_for(&self, node_id: NodeId, lost_for: Duration) {
+        self.lost_nodes.lock().unwrap().insert(node_id, lost_for);
     }
 
     pub fn fail_node(&self, node_id: NodeId) {
@@ -84,7 +89,16 @@ impl FakeObserved {
 
 impl ObservedReplicas for FakeObserved {
     fn node_available(&self, node_id: NodeId) -> bool {
-        !self.lost_nodes.lock().unwrap().contains(&node_id)
+        !self.lost_nodes.lock().unwrap().contains_key(&node_id)
+    }
+
+    fn node_lost_for(&self, node_id: NodeId) -> Duration {
+        self.lost_nodes
+            .lock()
+            .unwrap()
+            .get(&node_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     fn node_failing(&self, node_id: NodeId) -> bool {

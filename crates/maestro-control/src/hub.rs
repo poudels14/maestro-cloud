@@ -328,6 +328,21 @@ impl ObservedReplicas for AgentHub {
         connected || recently_seen || in_grace
     }
 
+    fn node_lost_for(&self, node_id: NodeId) -> Duration {
+        let now = Instant::now();
+        let state = self.lock();
+        match state.links.contains_key(&node_id) {
+            true => Duration::ZERO,
+            false => now.duration_since(
+                state
+                    .replicas
+                    .get(&node_id)
+                    .and_then(|replicas| replicas.disconnected_at)
+                    .unwrap_or(self.started_at),
+            ),
+        }
+    }
+
     fn node_failing(&self, node_id: NodeId) -> bool {
         self.lock()
             .telemetry_failing_since

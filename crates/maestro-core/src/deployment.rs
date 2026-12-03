@@ -113,6 +113,9 @@ pub struct ReplicaPlan {
     /// `deploy.stopGracePeriod`: how long the replica gets to exit after SIGTERM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_grace_secs: Option<u64>,
+    /// The service serves no traffic, so a partitioned node stops it before it is rescheduled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worker: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +171,7 @@ impl ReplicaPlan {
             egress: deploy.egress.allow.clone(),
             drain_check: None,
             drain_deadline_ms: None,
+            worker: spec.is_worker(),
         }
     }
 }

@@ -8,9 +8,9 @@ use anyhow::Context;
 use clap::Args;
 use maestro_agent::{
     ADMIN_PORT, Attachment, DnsRecords, DnsServer, EgressFirewall, EgressPolicy, Fence,
-    HealthMonitor, HostCommandRunner, IngressWriter, MeshConfig, PANEL_SOCKET_FILE, PeerClusters,
-    Reconciler, ReconcilerSettings, StatusBoard, SystemSupervisor, TailnetDiscovery, TailscaleNode,
-    TunnelConnectors, WIREGUARD_INTERFACE, WIREGUARD_PORT, WireGuardMesh,
+    FencedPlans, HealthMonitor, HostCommandRunner, IngressWriter, MeshConfig, PANEL_SOCKET_FILE,
+    PeerClusters, Reconciler, ReconcilerSettings, StatusBoard, SystemSupervisor, TailnetDiscovery,
+    TailscaleNode, TunnelConnectors, WIREGUARD_INTERFACE, WIREGUARD_PORT, WireGuardMesh,
     apply_workload_slice_limits, detect_capacity, discover_tailnet, load_or_generate_key,
     publish_replica_manifest, reset_stale_bridge, serve_denied, system_reserve,
     tailscale_container, traefik_container, upstream_resolvers, write_panel_serve_config,
@@ -280,7 +280,7 @@ pub async fn run_agent(args: AgentArgs) -> anyhow::Result<()> {
     );
     let reconciler = Reconciler::new(
         runtime.clone(),
-        Arc::new(source),
+        Arc::new(FencedPlans::new(source, fence.subscribe())),
         board.clone(),
         ReconcilerSettings {
             volume_roots: config.volume_roots.iter().map(PathBuf::from).collect(),

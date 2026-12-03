@@ -344,6 +344,7 @@ mod tests {
             drain_check: None,
             drain_deadline_ms: None,
             stop_grace_secs: None,
+            worker: false,
         }
     }
 

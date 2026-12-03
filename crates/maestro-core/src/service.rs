@@ -350,6 +350,11 @@ pub fn host_conflict<'a>(
 }
 
 impl ServiceSpec {
+    /// Serves no traffic, like a queue consumer or a scheduler: no ingress and no exposed ports.
+    pub fn is_worker(&self) -> bool {
+        self.ingress.is_none() && self.deploy.expose_ports.is_empty()
+    }
+
     pub fn ingress_variables(&self) -> BTreeMap<String, String> {
         let hosts = self
             .ingress

@@ -42,6 +42,11 @@ pub trait ObservedReplicas: Send + Sync + 'static {
         true
     }
 
+    /// How long the node has been disconnected; zero while it is connected.
+    fn node_lost_for(&self, _node_id: NodeId) -> Duration {
+        Duration::ZERO
+    }
+
     /// The node is connected but has been unable to store telemetry for a while; it is drained
     /// like `NodeState::Draining` until it recovers.
     fn node_failing(&self, _node_id: NodeId) -> bool {
@@ -82,6 +87,9 @@ pub struct DeployerSettings {
     pub defaults: ResourceDefaults,
     pub deploy_timeout: Duration,
     pub drain_grace: Duration,
+    /// Workers of a ready deployment wait this long for a lost node to come back before they are
+    /// rescheduled; the node stops them itself first, so they never run twice.
+    pub worker_expiry: Duration,
     pub history_limit: usize,
     pub max_concurrent_builds: usize,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
@@ -499,13 +507,18 @@ impl<W: StoreWriter, O: ObservedReplicas, B: ImageBuilder> Deployer<W, O, B> {
         let stranded = existing
             .iter()
             .filter(|(node_id, _)| lost_nodes.contains(node_id))
-            .flat_map(|(_, assignments)| assignments.iter())
-            .filter(|assignment| {
+            .flat_map(|(node_id, assignments)| {
+                assignments
+                    .iter()
+                    .map(move |assignment| (*node_id, assignment))
+            })
+            .filter(|(node_id, assignment)| {
                 active
                     .iter()
-                    .any(|deployment| deployment.id == assignment.deployment_id)
+                    .find(|deployment| deployment.id == assignment.deployment_id)
+                    .is_some_and(|deployment| !self.awaits_recovery(deployment, *node_id))
             })
-            .cloned()
+            .map(|(_, assignment)| assignment.clone())
             .collect::<Vec<_>>();
         if !stranded.is_empty() {
             let mut next_index = existing.values().flatten().fold(
@@ -903,6 +916,14 @@ impl<W: StoreWriter, O: ObservedReplicas, B: ImageBuilder> Deployer<W, O, B> {
             .collect())
     }
 
+    /// A ready deployment's workers stay with a lost node for `worker_expiry`, so a partition that
+    /// heals in time does not leave a worker running on both sides.
+    fn awaits_recovery(&self, deployment: &Deployment, node_id: NodeId) -> bool {
+        deployment.status == DeploymentStatus::Ready
+            && deployment.spec.is_worker()
+            && self.observed.node_lost_for(node_id) < self.settings.worker_expiry
+    }
+
     fn is_healthy(&self, replica_id: &ReplicaId) -> bool {
         self.observed
             .replica(replica_id)
@@ -953,6 +974,7 @@ impl Default for DeployerSettings {
             defaults: ResourceDefaults::default(),
             deploy_timeout: Duration::from_secs(600),
             drain_grace: Duration::from_secs(5),
+            worker_expiry: Duration::from_secs(10 * 60),
             history_limit: 20,
             max_concurrent_builds: 5,
             clock: Arc::new(unix_millis),

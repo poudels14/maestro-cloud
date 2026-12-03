@@ -636,6 +636,7 @@ fn plan_hash(plan: &ReplicaPlan) -> String {
         drain_check: None,
         drain_deadline_ms: None,
         stop_grace_secs: None,
+        worker: false,
         ..plan.clone()
     };
     let encoded = serde_json::to_vec(&container).unwrap_or_default();

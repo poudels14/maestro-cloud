@@ -145,7 +145,7 @@ mod tests {
     #[tokio::test]
     async fn runs_connectors_only_while_the_node_is_ready() {
         let runtime = Arc::new(FakeRuntime::default());
-        let (_fencing, receiver) = watch::channel(Fencing { ingress: false });
+        let (_fencing, receiver) = watch::channel(Fencing::default());
         let connectors = TunnelConnectors::new(runtime.clone(), "token", 2, receiver, 80);
         connectors.converge(true).await;
         assert_eq!(runtime.start_count("maestro-cloudflared-0"), 1);
@@ -157,7 +157,7 @@ mod tests {
         connectors.converge(true).await;
         assert_eq!(runtime.start_count("maestro-cloudflared-0"), 1);
 
-        let (_fencing, receiver) = watch::channel(Fencing { ingress: false });
+        let (_fencing, receiver) = watch::channel(Fencing::default());
         TunnelConnectors::new(runtime.clone(), "", 1, receiver, 80)
             .converge(true)
             .await;
