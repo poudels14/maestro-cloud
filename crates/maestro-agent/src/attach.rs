@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use maestro_core::{AgentMessage, ControlMessage, NodeId, ReplicaPlan};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::discovery::DiscoveryState;
 use crate::dns::DnsRecords;
@@ -29,7 +29,7 @@ pub trait ControlLink: Send + Sync + 'static {
 }
 
 pub struct StreamPlanSource {
-    plans: watch::Receiver<Vec<ReplicaPlan>>,
+    plans: Mutex<watch::Receiver<Vec<ReplicaPlan>>>,
     initialized: watch::Receiver<bool>,
 }
 
@@ -88,7 +88,7 @@ impl<L: ControlLink> Attachment<L> {
             mesh,
         };
         let source = StreamPlanSource {
-            plans: plans_receiver,
+            plans: Mutex::new(plans_receiver),
             initialized: initialized_receiver,
         };
         (attachment, source)
@@ -255,9 +255,9 @@ impl<L: ControlLink> Attachment<L> {
 
 impl PlanSource for StreamPlanSource {
     async fn plans(&self) -> Result<Vec<ReplicaPlan>, AgentError> {
-        let mut initialized = self.initialized.clone();
-        match *initialized.borrow_and_update() {
-            true => Ok(self.plans.borrow().clone()),
+        let initialized = *self.initialized.clone().borrow_and_update();
+        match initialized {
+            true => Ok(self.plans.lock().await.borrow_and_update().clone()),
             false => Err(AgentError::Host(
                 "waiting for the first plan from the control plane".to_string(),
             )),
@@ -265,8 +265,10 @@ impl PlanSource for StreamPlanSource {
     }
 
     async fn changed(&self) {
-        let mut plans = self.plans.clone();
-        let _ = plans.changed().await;
+        let mut plans = self.plans.lock().await;
+        if plans.changed().await.is_err() {
+            std::future::pending::<()>().await
+        }
     }
 }
 
@@ -404,6 +406,32 @@ mod tests {
         while dns.lookup("api.dev.maestro").is_none() {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_for_new_plans_once_the_current_ones_are_read() {
+        let link = FakeLink::default();
+        let (attachment, source, _dns, _directory) = attachment(link.clone());
+        tokio::spawn(attachment.run());
+
+        let (_from_agent, to_agent) = link.next_session().await;
+        to_agent
+            .send(ControlMessage::Plans {
+                plans: vec![plan()],
+            })
+            .await
+            .unwrap();
+        source.changed().await;
+        assert_eq!(source.plans().await.unwrap(), vec![plan()]);
+        let idle = tokio::time::timeout(Duration::from_secs(60), source.changed()).await;
+        assert!(idle.is_err());
+
+        to_agent
+            .send(ControlMessage::Plans { plans: Vec::new() })
+            .await
+            .unwrap();
+        source.changed().await;
+        assert_eq!(source.plans().await.unwrap(), Vec::new());
     }
 
     #[tokio::test]

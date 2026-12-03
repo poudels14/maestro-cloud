@@ -1,15 +1,20 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use maestro_agent::{LocalPlanSource, Reconciler, ReconcilerSettings, StatusBoard};
+use maestro_agent::{
+    AgentError, Attachment, ControlLink, DnsRecords, IngressWriter, LocalPlanSource, PlanSource,
+    Reconciler, ReconcilerSettings, StatusBoard,
+};
 use maestro_core::{
-    Assignment, ByteSize, DeploySpec, Deployment, DeploymentId, DeploymentStatus, DrainSpec,
-    EffectiveResources, Millicores, NodeId, ReplicaId, ReplicaPhase, ResolvedRequest, SecretsSpec,
-    ServiceId, ServiceSpec, VolumeMount,
+    AgentMessage, Assignment, ByteSize, ControlMessage, DeploySpec, Deployment, DeploymentId,
+    DeploymentStatus, DrainSpec, EffectiveResources, Millicores, NodeId, ReplicaId, ReplicaPhase,
+    ReplicaPlan, ResolvedRequest, SecretsSpec, ServiceId, ServiceSpec, VolumeMount,
 };
 use maestro_runtime::FakeRuntime;
 use maestro_store::{DiscoveryKeys, Mutation, StateMachine};
 use tempfile::TempDir;
+use tokio::sync::mpsc;
 
 const NODE: NodeId = NodeId(1);
 const IMAGE: &str = "nginx:1.27";
@@ -624,4 +629,89 @@ async fn mounts_volumes_and_a_private_secrets_file() {
     assign(&harness, vec![]);
     harness.reconciler.reconcile().await.unwrap();
     assert!(!mounts[1].source.exists());
+}
+
+#[tokio::test]
+async fn stays_idle_between_plans_from_the_control_plane() {
+    let directory = tempfile::tempdir().unwrap();
+    let link = ChannelLink::default();
+    let (attachment, source) = Attachment::new(
+        link.clone(),
+        NODE,
+        vec!["10.0.0.1:7400".to_string()],
+        StatusBoard::new(),
+        IngressWriter::new(directory.path().to_path_buf(), &[80]),
+        DnsRecords::default(),
+        None,
+    );
+    let reads = Arc::new(AtomicUsize::new(0));
+    let reconciler = Reconciler::new(
+        Arc::new(FakeRuntime::default()),
+        Arc::new(CountedPlans {
+            source,
+            reads: reads.clone(),
+        }),
+        StatusBoard::new(),
+        ReconcilerSettings::default(),
+    );
+    tokio::spawn(attachment.run());
+    tokio::spawn(reconciler.run());
+
+    let (_from_agent, to_agent) = link.session().await;
+    to_agent
+        .send(ControlMessage::Plans { plans: Vec::new() })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(reads.load(Ordering::SeqCst) < 10);
+}
+
+type ControlEnd = (mpsc::Receiver<AgentMessage>, mpsc::Sender<ControlMessage>);
+
+#[derive(Clone, Default)]
+struct ChannelLink {
+    sessions: Arc<Mutex<Vec<ControlEnd>>>,
+}
+
+impl ChannelLink {
+    async fn session(&self) -> ControlEnd {
+        loop {
+            let session = self.sessions.lock().unwrap().pop();
+            match session {
+                Some(session) => break session,
+                None => tokio::task::yield_now().await,
+            }
+        }
+    }
+}
+
+impl ControlLink for ChannelLink {
+    async fn connect(
+        &self,
+        _target: &str,
+    ) -> Result<(mpsc::Sender<AgentMessage>, mpsc::Receiver<ControlMessage>), String> {
+        let (agent_sender, agent_receiver) = mpsc::channel(16);
+        let (control_sender, control_receiver) = mpsc::channel(16);
+        self.sessions
+            .lock()
+            .unwrap()
+            .push((agent_receiver, control_sender));
+        Ok((agent_sender, control_receiver))
+    }
+}
+
+struct CountedPlans<S: PlanSource> {
+    source: S,
+    reads: Arc<AtomicUsize>,
+}
+
+impl<S: PlanSource> PlanSource for CountedPlans<S> {
+    async fn plans(&self) -> Result<Vec<ReplicaPlan>, AgentError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.source.plans().await
+    }
+
+    async fn changed(&self) {
+        self.source.changed().await
+    }
 }
