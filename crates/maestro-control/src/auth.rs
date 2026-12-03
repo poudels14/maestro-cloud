@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const HEALTH_PATH: &str = "/api/health";
-pub const MAX_TOKEN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+pub const MAX_TOKEN_TTL: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 pub struct ApiAuth {
     encoding: EncodingKey,
@@ -133,19 +133,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_tokens_issued_for_longer_than_a_day() {
+    fn rejects_tokens_issued_for_longer_than_90_days() {
         let auth = ApiAuth::new(b"cluster-secret-for-tests-0000000");
         let now = unix_now();
         let long_lived = Claims {
             sub: "cli".to_string(),
             iat: Some(now),
-            exp: now + 30 * 24 * 60 * 60,
+            exp: now + 120 * 24 * 60 * 60,
         };
         let token =
             jsonwebtoken::encode(&Header::new(Algorithm::HS256), &long_lived, &auth.encoding)
                 .unwrap();
         assert!(!auth.verify(&token));
-        let capped = auth.issue("cli", Duration::from_secs(30 * 24 * 60 * 60));
+        let capped = auth.issue("cli", Duration::from_secs(120 * 24 * 60 * 60));
         assert!(auth.verify(&capped));
     }
 
@@ -175,6 +175,6 @@ mod tests {
             .unwrap()
         };
         assert!(auth.verify(&sign(unix_now() + 60 * 60)));
-        assert!(!auth.verify(&sign(unix_now() + 30 * 24 * 60 * 60)));
+        assert!(!auth.verify(&sign(unix_now() + 120 * 24 * 60 * 60)));
     }
 }

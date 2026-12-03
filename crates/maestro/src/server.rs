@@ -473,7 +473,7 @@ pub async fn proxy_logs(
 pub fn create_token(config: Option<&str>, subject: &str, ttl_secs: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
         ttl_secs <= MAX_TOKEN_TTL.as_secs(),
-        "API tokens can live at most 24h"
+        "API tokens can live at most 90 days"
     );
     let secret = match config {
         Some(config) => load_config(Some(config))?.jwt_secret_key()?.to_string(),

@@ -159,7 +159,7 @@ Maestro never generates secrets, so these come from the config:
 - `encryptionKey` (voters) encrypts env values and secrets in the cluster store
   (AES-256 with an Argon2-derived key).
 - `jwtSecretKey` (voters) signs API tokens (HS256). You can mint tokens elsewhere with
-  it as long as they carry `sub` and `exp`, and `exp` is at most 24 hours after `iat`
+  it as long as they carry `sub` and `exp`, and `exp` is at most 90 days after `iat`
   (or after now when `iat` is absent).
 
 Every other field has a default.
@@ -398,7 +398,7 @@ drained, runs `nix flake update` and `nixos-rebuild boot` on `/etc/maestro`, reb
 and must rejoin before the next one starts; deploys are frozen until the run finishes.
 Node versions read `<version>+<git commit>`.
 
-API tokens last 1 hour by default and at most 24 hours. Use one with the CLI over the
+API tokens last 1 hour by default and at most 90 days. Use one with the CLI over the
 tailnet, or through an SSH tunnel to the localhost API:
 
 ```bash
