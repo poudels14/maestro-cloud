@@ -365,6 +365,7 @@ otherwise), save a token to a context:
 ```bash
 maestro context set prod --api https://maestro-prod-1.<tailnet>.ts.net
 maestro context login        # valid for 24h; run it again when it expires
+maestro context login --token "$TOKEN"   # or save a token from `maestro token create`
 ```
 
 `maestro token create` prints a token instead, signed with `JWT_SECRET_KEY` or with the

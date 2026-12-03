@@ -170,7 +170,7 @@ async fn run_cli() -> anyhow::Result<()> {
         Command::Server(ServerCommand::Provision(args)) => join::provision(args).await,
         Command::Join(args) => join::join(args).await,
         Command::Dev(command) => dev::run(command).await,
-        Command::Context(command) => contexts::run(command).await,
+        Command::Context(command) => contexts::run(command, cli.token).await,
         Command::Token(TokenCommand::Create {
             config,
             subject,

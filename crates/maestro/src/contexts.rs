@@ -43,7 +43,7 @@ struct ContextFile {
     contexts: BTreeMap<String, (String, Option<String>)>,
 }
 
-pub async fn run(command: ContextCommand) -> anyhow::Result<()> {
+pub async fn run(command: ContextCommand, token: Option<String>) -> anyhow::Result<()> {
     let mut file = ContextFile::load()?;
     match command {
         ContextCommand::Set { name, api, token } => {
@@ -85,10 +85,28 @@ pub async fn run(command: ContextCommand) -> anyhow::Result<()> {
                 .current
                 .clone()
                 .context("no active context; run `maestro context set` first")?;
-            let secret = jwt_secret()?;
             let lifetime = Duration::from_secs(ttl).min(MAX_TOKEN_TTL);
-            let token =
-                ApiAuth::new(secret.as_bytes()).issue(&format!("maestro-cli/{name}"), lifetime);
+            let (token, rejected, saved) = match token {
+                Some(token) => (
+                    token,
+                    "the token is invalid, expired, or signed with a different jwtSecretKey"
+                        .to_string(),
+                    format!("saved the token to context {name}"),
+                ),
+                None => {
+                    let secret = jwt_secret()?;
+                    let token = ApiAuth::new(secret.as_bytes())
+                        .issue(&format!("maestro-cli/{name}"), lifetime);
+                    (
+                        token,
+                        format!("{JWT_SECRET_ENV} doesn't match the cluster's jwtSecretKey"),
+                        format!(
+                            "saved a token to context {name} (expires in {}h)",
+                            lifetime.as_secs() / 3600
+                        ),
+                    )
+                }
+            };
             let api = file
                 .contexts
                 .get(&name)
@@ -102,9 +120,9 @@ pub async fn run(command: ContextCommand) -> anyhow::Result<()> {
                 .await
                 .map(|response| response.status());
             match check {
-                Ok(reqwest::StatusCode::UNAUTHORIZED) => anyhow::bail!(
-                    "{api} rejected the token: {JWT_SECRET_ENV} doesn't match the cluster's jwtSecretKey"
-                ),
+                Ok(reqwest::StatusCode::UNAUTHORIZED) => {
+                    anyhow::bail!("{api} rejected the token: {rejected}")
+                }
                 Ok(status) if status.is_success() => {}
                 Ok(status) => {
                     eprintln!("could not verify the token with {api} ({status}); saving it anyway")
@@ -115,14 +133,11 @@ pub async fn run(command: ContextCommand) -> anyhow::Result<()> {
                     )
                 }
             }
-            if let Some((_, saved)) = file.contexts.get_mut(&name) {
-                *saved = Some(token);
+            if let Some((_, stored)) = file.contexts.get_mut(&name) {
+                *stored = Some(token);
             }
             file.save()?;
-            println!(
-                "saved a token to context {name} (expires in {}h)",
-                lifetime.as_secs() / 3600
-            );
+            println!("{saved}");
         }
     }
     Ok(())
