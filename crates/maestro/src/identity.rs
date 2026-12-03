@@ -77,11 +77,13 @@ impl NodeIdentity {
         Ok(())
     }
 
+    /// A voter lists itself too, so that once it becomes leader its own agent can attach to it
+    /// even when the voters it learned at join time are gone.
     pub fn control_seeds(&self) -> Vec<String> {
-        match self.seeds.is_empty() {
-            true => vec![self.advertise.clone()],
-            false => self.seeds.clone(),
-        }
+        let own = (self.role == NodeRole::Voter || self.seeds.is_empty())
+            .then(|| self.advertise.clone())
+            .filter(|own| !self.seeds.contains(own));
+        self.seeds.iter().cloned().chain(own).collect()
     }
 }
 
@@ -114,4 +116,38 @@ fn default_subnet() -> String {
 
 fn default_advertise() -> String {
     DEFAULT_ADVERTISE.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voter_seeds_itself_after_the_voters_it_joined_through() {
+        let identity = |role, seeds: &[&str]| NodeIdentity {
+            id: NodeId(1),
+            name: "node".to_string(),
+            role,
+            subnet: default_subnet(),
+            advertise: "10.0.0.2:7400".to_string(),
+            seeds: seeds.iter().map(|seed| seed.to_string()).collect(),
+            cluster: ClusterSettings::default(),
+        };
+        assert_eq!(
+            identity(NodeRole::Voter, &["10.0.0.1:7400"]).control_seeds(),
+            ["10.0.0.1:7400", "10.0.0.2:7400"]
+        );
+        assert_eq!(
+            identity(NodeRole::Voter, &["10.0.0.2:7400", "10.0.0.1:7400"]).control_seeds(),
+            ["10.0.0.2:7400", "10.0.0.1:7400"]
+        );
+        assert_eq!(
+            identity(NodeRole::Worker, &["10.0.0.1:7400"]).control_seeds(),
+            ["10.0.0.1:7400"]
+        );
+        assert_eq!(
+            identity(NodeRole::Worker, &[]).control_seeds(),
+            ["10.0.0.2:7400"]
+        );
+    }
 }
