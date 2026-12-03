@@ -128,15 +128,6 @@ impl<W: StoreWriter> PreviewWatcher<W> {
                     .collect::<Vec<_>>();
                 for (id, source) in &existing {
                     match open.iter().find(|pull| pull.number == source.pr_number) {
-                        Some(pull) if pull.draft => {
-                            self.remove(
-                                id,
-                                source,
-                                Some(base),
-                                "Draft pull requests do not receive previews.",
-                            )
-                            .await?;
-                        }
                         Some(pull) => self.reconcile_open(id, source, base, pull).await?,
                         None => self.reconcile_closed(id, source, base).await?,
                     }
@@ -600,12 +591,10 @@ impl<W: StoreWriter> PreviewWatcher<W> {
 }
 
 fn eligible(pull: &PullRequest, repo: &str) -> bool {
-    !pull.draft
-        && pull
-            .head
-            .repo
-            .as_ref()
-            .is_some_and(|head| head.full_name.eq_ignore_ascii_case(repo))
+    pull.head
+        .repo
+        .as_ref()
+        .is_some_and(|head| head.full_name.eq_ignore_ascii_case(repo))
 }
 
 fn preview_id(base: &ServiceId, number: u64) -> Option<ServiceId> {
@@ -880,7 +869,6 @@ mod tests {
         let (mut watcher, github, _directory) = harness(None).await;
         github.lock().unwrap().pulls = vec![
             pull(7, "aaaaaaaaa1", false, "acme/api"),
-            pull(8, "bbbbbbbbb1", true, "acme/api"),
             pull(9, "ccccccccc1", false, "someone/fork"),
         ];
         watcher.poll().await.unwrap();
@@ -987,6 +975,19 @@ mod tests {
             github.lock().unwrap().statuses.last().unwrap().1,
             "inactive"
         );
+    }
+
+    #[tokio::test]
+    async fn previews_draft_pull_requests() {
+        let (mut watcher, github, _directory) = harness(None).await;
+        github.lock().unwrap().pulls = vec![pull(8, "bbbbbbbbb1", true, "acme/api")];
+        watcher.poll().await.unwrap();
+        github.lock().unwrap().pulls = vec![pull(8, "bbbbbbbbb2", true, "acme/api")];
+        watcher.poll().await.unwrap();
+        let created = previews(&watcher);
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].0, "api-pr-8");
+        assert_eq!(created[0].1.head_sha, "bbbbbbbbb2");
     }
 
     #[tokio::test]

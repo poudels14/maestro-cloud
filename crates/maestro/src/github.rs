@@ -30,8 +30,6 @@ impl std::fmt::Display for GitHubError {
 pub struct PullRequest {
     pub number: u64,
     pub title: String,
-    #[serde(default)]
-    pub draft: bool,
     pub created_at: String,
     pub head: PullHead,
 }
