@@ -166,17 +166,17 @@ impl<L: ControlLink> Attachment<L> {
             node_id: self.node_id,
         };
         match sender.send(hello).await {
-            Err(_) => SessionEnd::Disconnected,
+            Err(_) => closed(&mut receiver).await,
             Ok(()) => loop {
                 tokio::select! {
                     _ = heartbeat.tick() => {
                         if self.report(&sender).await.is_err() {
-                            break SessionEnd::Disconnected;
+                            break closed(&mut receiver).await;
                         }
                     }
                     _ = board_changes.changed() => {
                         if self.report(&sender).await.is_err() {
-                            break SessionEnd::Disconnected;
+                            break closed(&mut receiver).await;
                         }
                     }
                     message = receiver.recv() => match message {
@@ -272,6 +272,18 @@ impl PlanSource for StreamPlanSource {
     }
 }
 
+/// A voter that is not the leader answers with a redirect and closes the stream at once, which
+/// can fail the agent's next send before the redirect is read; it is still in the receiver.
+async fn closed(receiver: &mut mpsc::Receiver<ControlMessage>) -> SessionEnd {
+    loop {
+        match receiver.recv().await {
+            Some(ControlMessage::NotLeader { leader }) => break SessionEnd::Redirected(leader),
+            Some(_) => {}
+            None => break SessionEnd::Disconnected,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -290,6 +302,7 @@ mod tests {
     struct FakeLink {
         attempts: Arc<Mutex<Vec<String>>>,
         sessions: Arc<Mutex<Vec<ControlEnd>>>,
+        redirect: Arc<Mutex<Option<String>>>,
     }
 
     impl ControlLink for FakeLink {
@@ -300,10 +313,19 @@ mod tests {
             self.attempts.lock().unwrap().push(target.to_string());
             let (agent_sender, agent_receiver) = mpsc::channel(16);
             let (control_sender, control_receiver) = mpsc::channel(16);
-            self.sessions
-                .lock()
-                .unwrap()
-                .push((agent_receiver, control_sender));
+            let redirect = self.redirect.lock().unwrap().take();
+            match redirect {
+                Some(leader) => control_sender
+                    .try_send(ControlMessage::NotLeader {
+                        leader: Some(leader),
+                    })
+                    .unwrap(),
+                None => self
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .push((agent_receiver, control_sender)),
+            }
             Ok((agent_sender, control_receiver))
         }
     }
@@ -432,6 +454,22 @@ mod tests {
             .unwrap();
         source.changed().await;
         assert_eq!(source.plans().await.unwrap(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn follows_a_redirect_from_a_voter_that_closes_the_stream_right_away() {
+        let link = FakeLink {
+            redirect: Arc::new(Mutex::new(Some("10.0.0.3:7400".to_string()))),
+            ..FakeLink::default()
+        };
+        let (attachment, _source, _dns, _directory) = attachment(link.clone());
+        tokio::spawn(attachment.run());
+
+        let _leader = link.next_session().await;
+        assert_eq!(
+            *link.attempts.lock().unwrap(),
+            ["10.0.0.1:7400", "10.0.0.3:7400"]
+        );
     }
 
     #[tokio::test]
