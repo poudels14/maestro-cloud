@@ -43,6 +43,7 @@ pub struct Attachment<L: ControlLink> {
     attached: watch::Sender<bool>,
     members: watch::Sender<Option<Vec<NodeId>>>,
     node_addresses: watch::Sender<Vec<IpAddr>>,
+    peer_addresses: watch::Sender<Vec<String>>,
     telemetry_failing: Arc<AtomicBool>,
     system_ips: Arc<RwLock<Vec<IpAddr>>>,
     discovery: DiscoveryState,
@@ -78,6 +79,7 @@ impl<L: ControlLink> Attachment<L> {
             attached: watch::channel(false).0,
             members: watch::channel(None).0,
             node_addresses: watch::channel(Vec::new()).0,
+            peer_addresses: watch::channel(Vec::new()).0,
             telemetry_failing: Arc::default(),
             system_ips: Arc::default(),
             discovery: DiscoveryState::default(),
@@ -98,6 +100,10 @@ impl<L: ControlLink> Attachment<L> {
 
     pub fn node_addresses(&self) -> watch::Receiver<Vec<IpAddr>> {
         self.node_addresses.subscribe()
+    }
+
+    pub fn peer_addresses(&self) -> watch::Receiver<Vec<String>> {
+        self.peer_addresses.subscribe()
     }
 
     pub fn members(&self) -> watch::Receiver<Option<Vec<NodeId>>> {
@@ -225,6 +231,13 @@ impl<L: ControlLink> Attachment<L> {
                 }
                 self.node_addresses
                     .send_replace(peers.iter().map(|peer| peer.endpoint.ip()).collect());
+                self.peer_addresses.send_replace(
+                    peers
+                        .iter()
+                        .map(|peer| peer.address.clone())
+                        .filter(|address| !address.is_empty())
+                        .collect(),
+                );
                 if let Some((mesh, template)) = &self.mesh {
                     let config = MeshConfig {
                         peers,

@@ -7,9 +7,9 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::Args;
 use maestro_agent::{
-    ADMIN_PORT, Attachment, DnsRecords, DnsServer, EgressFirewall, EgressPolicy, HealthMonitor,
-    HostCommandRunner, IngressWriter, MeshConfig, PANEL_SOCKET_FILE, PeerClusters, Reconciler,
-    ReconcilerSettings, StatusBoard, SystemSupervisor, TailnetDiscovery, TailscaleNode,
+    ADMIN_PORT, Attachment, DnsRecords, DnsServer, EgressFirewall, EgressPolicy, Fence,
+    HealthMonitor, HostCommandRunner, IngressWriter, MeshConfig, PANEL_SOCKET_FILE, PeerClusters,
+    Reconciler, ReconcilerSettings, StatusBoard, SystemSupervisor, TailnetDiscovery, TailscaleNode,
     TunnelConnectors, WIREGUARD_INTERFACE, WIREGUARD_PORT, WireGuardMesh,
     apply_workload_slice_limits, detect_capacity, discover_tailnet, load_or_generate_key,
     publish_replica_manifest, reset_stale_bridge, serve_denied, system_reserve,
@@ -264,6 +264,7 @@ pub async fn run_agent(args: AgentArgs) -> anyhow::Result<()> {
         Some((WireGuardMesh::host(), mesh)),
     );
     let members = attachment.members();
+    let fence = Fence::new(attachment.attached(), attachment.peer_addresses());
     let tunnel = TunnelConnectors::new(
         runtime.clone(),
         config
@@ -274,7 +275,7 @@ pub async fn run_agent(args: AgentArgs) -> anyhow::Result<()> {
             .cloudflare
             .as_ref()
             .map_or(0, |cloudflare| cloudflare.tunnel.replicas),
-        attachment.attached(),
+        fence.subscribe(),
         config.ingress.ports.first().copied().unwrap_or(80),
     );
     let reconciler = Reconciler::new(
@@ -314,6 +315,10 @@ pub async fn run_agent(args: AgentArgs) -> anyhow::Result<()> {
     tasks.spawn(async move { reconciler.run().await.context("reconciler stopped") });
     tasks.spawn(async move {
         egress.run().await;
+        Ok(())
+    });
+    tasks.spawn(async move {
+        fence.run().await;
         Ok(())
     });
     tasks.spawn(async move {

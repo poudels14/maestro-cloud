@@ -461,6 +461,7 @@ fn mesh_peers(state: &StateMachine, node_id: NodeId) -> Result<Vec<MeshPeer>, St
                 public_key: wireguard.public_key,
                 endpoint: wireguard.endpoint,
                 subnet: node.subnet?,
+                address: node.endpoint,
             })
         })
         .collect())

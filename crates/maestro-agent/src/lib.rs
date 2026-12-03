@@ -5,6 +5,7 @@ mod discovery;
 mod dns;
 mod egress;
 mod error;
+mod fence;
 mod health;
 mod ingress;
 mod node;
@@ -27,6 +28,7 @@ pub use discovery::{DiscoveryDenied, DiscoveryState};
 pub use dns::{DnsRecords, DnsServer, PeerClusters, upstream_resolvers};
 pub use egress::{EgressFirewall, EgressPolicy};
 pub use error::AgentError;
+pub use fence::{Fence, Fencing};
 pub use health::{HealthMonitor, probe};
 pub use ingress::{IngressWriter, serve_denied};
 pub use node::{

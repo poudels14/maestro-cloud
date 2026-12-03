@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use maestro_core::{ByteSize, Millicores};
 use maestro_runtime::{ContainerLimits, ContainerSpec, ContainerState, NetworkMode, Runtime};
 use tokio::sync::watch;
+
+use crate::fence::Fencing;
 
 pub const CLOUDFLARED_IMAGE: &str = "cloudflare/cloudflared:2026.10.4";
 const CONNECTOR_PREFIX: &str = "maestro-cloudflared-";
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const INGRESS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const DETACHED_GRACE: Duration = Duration::from_secs(5 * 60);
 const SYSTEM_SLICE: &str = "maestro-system.slice";
 const SYSTEM_LABEL: &str = "maestro.system";
 const SYSTEM_OOM_SCORE_ADJ: i32 = -900;
@@ -19,7 +20,7 @@ const SYSTEM_OOM_SCORE_ADJ: i32 = -900;
 pub struct TunnelConnectors<R: Runtime> {
     runtime: Arc<R>,
     connectors: Vec<ContainerSpec>,
-    attached: watch::Receiver<bool>,
+    fencing: watch::Receiver<Fencing>,
     ingress_address: String,
 }
 
@@ -28,13 +29,13 @@ impl<R: Runtime> TunnelConnectors<R> {
         runtime: Arc<R>,
         token: &str,
         replicas: u32,
-        attached: watch::Receiver<bool>,
+        fencing: watch::Receiver<Fencing>,
         ingress_port: u16,
     ) -> Self {
         Self {
             runtime,
             connectors: (0..replicas).map(|index| connector(token, index)).collect(),
-            attached,
+            fencing,
             ingress_address: format!("127.0.0.1:{ingress_port}"),
         }
     }
@@ -42,14 +43,10 @@ impl<R: Runtime> TunnelConnectors<R> {
     pub async fn run(self) {
         let mut ticker = tokio::time::interval(CHECK_INTERVAL);
         let mut was_ready = None;
-        let mut last_attached = None;
         loop {
             ticker.tick().await;
-            if *self.attached.borrow() {
-                last_attached = Some(Instant::now());
-            }
-            let ready =
-                recently_attached(last_attached, Instant::now()) && self.ingress_accepts().await;
+            let fenced = self.fencing.borrow().ingress;
+            let ready = !fenced && self.ingress_accepts().await;
             if was_ready != Some(ready) {
                 tracing::info!(ready, "cloudflare tunnel connectors follow node readiness");
                 was_ready = Some(ready);
@@ -114,10 +111,6 @@ impl<R: Runtime> TunnelConnectors<R> {
     }
 }
 
-fn recently_attached(last_attached: Option<Instant>, now: Instant) -> bool {
-    last_attached.is_some_and(|attached_at| now.duration_since(attached_at) < DETACHED_GRACE)
-}
-
 fn connector(token: &str, index: u32) -> ContainerSpec {
     ContainerSpec {
         id: format!("{CONNECTOR_PREFIX}{index}"),
@@ -149,22 +142,10 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn keeps_connectors_through_a_leader_change_but_not_a_long_detachment() {
-        let now = Instant::now();
-        assert!(!recently_attached(None, now));
-        assert!(recently_attached(Some(now), now));
-        assert!(recently_attached(
-            Some(now),
-            now + DETACHED_GRACE - Duration::from_secs(1)
-        ));
-        assert!(!recently_attached(Some(now), now + DETACHED_GRACE));
-    }
-
     #[tokio::test]
     async fn runs_connectors_only_while_the_node_is_ready() {
         let runtime = Arc::new(FakeRuntime::default());
-        let (_attached, receiver) = watch::channel(true);
+        let (_fencing, receiver) = watch::channel(Fencing { ingress: false });
         let connectors = TunnelConnectors::new(runtime.clone(), "token", 2, receiver, 80);
         connectors.converge(true).await;
         assert_eq!(runtime.start_count("maestro-cloudflared-0"), 1);
@@ -176,7 +157,7 @@ mod tests {
         connectors.converge(true).await;
         assert_eq!(runtime.start_count("maestro-cloudflared-0"), 1);
 
-        let (_attached, receiver) = watch::channel(true);
+        let (_fencing, receiver) = watch::channel(Fencing { ingress: false });
         TunnelConnectors::new(runtime.clone(), "", 1, receiver, 80)
             .converge(true)
             .await;

@@ -58,6 +58,9 @@ pub struct MeshPeer {
     pub public_key: String,
     pub endpoint: SocketAddr,
     pub subnet: String,
+    /// The peer's gRPC address, probed to tell a partitioned node from a control-plane outage.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
