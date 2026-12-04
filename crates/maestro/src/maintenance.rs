@@ -535,7 +535,7 @@ pub async fn restart(
     };
     respond(
         orchestrator
-            .start(MaintenanceKind::Restart, crate::VERSION.to_string(), target)
+            .start(MaintenanceKind::Restart, String::new(), target)
             .await,
     )
 }
@@ -953,7 +953,7 @@ mod tests {
             ])
             .unwrap();
         let error = orchestrator
-            .start(MaintenanceKind::Restart, "3.0.0".to_string(), Target::All)
+            .start(MaintenanceKind::Restart, String::new(), Target::All)
             .await
             .unwrap_err();
         assert!(error.contains("api/d2") && !error.contains("api/d1"));
@@ -966,7 +966,7 @@ mod tests {
             FakeNodes::default(),
         );
         let error = two_voters
-            .start(MaintenanceKind::Restart, "3.0.0".to_string(), Target::All)
+            .start(MaintenanceKind::Restart, String::new(), Target::All)
             .await
             .unwrap_err();
         assert!(error.contains("quorum"));
@@ -982,7 +982,7 @@ mod tests {
             .await
             .unwrap();
         let error = single
-            .start(MaintenanceKind::Restart, "3.0.0".to_string(), Target::All)
+            .start(MaintenanceKind::Restart, String::new(), Target::All)
             .await
             .unwrap_err();
         assert!(error.contains("in progress"));

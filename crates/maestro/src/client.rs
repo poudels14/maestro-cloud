@@ -137,11 +137,15 @@ pub async fn cluster(endpoint: &Endpoint, command: ClusterCommand) -> anyhow::Re
             println!("{:<12} {}", "voters", voters.join(", "));
             if info["maintenance"].is_object() {
                 let maintenance = &info["maintenance"];
+                let run = match maintenance["kind"].as_str() {
+                    Some("upgrade") => {
+                        format!("upgrade to {}", text(&maintenance["targetVersion"]))
+                    }
+                    _ => text(&maintenance["kind"]),
+                };
                 println!(
-                    "{:<12} {} to {} ({})",
+                    "{:<12} {run} ({})",
                     "maintenance",
-                    text(&maintenance["kind"]),
-                    text(&maintenance["targetVersion"]),
                     text(&maintenance["phase"])
                 );
             }
